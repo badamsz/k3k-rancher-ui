@@ -108,12 +108,34 @@ export default {
       />
       <button
         v-if="value.canUpdate"
-        class="btn role-secondary"
+        class="btn role-secondary mr-10"
         type="button"
         @click="value.goToEdit()"
       >
         Edit version
       </button>
+      <button
+        v-if="value.isRancherAdmin && value.hostVersionActionState.canRefresh"
+        class="btn role-secondary"
+        type="button"
+        @click="value.refreshHostVersion()"
+      >
+        Refresh host version
+      </button>
+      <button
+        v-else-if="!value.isRancherAdmin && value.hostVersionActionState.canPin"
+        class="btn role-secondary"
+        type="button"
+        @click="value.pinCurrentVersion()"
+      >
+        Pin current version
+      </button>
+      <p
+        v-if="value.hostVersionActionState.reason && !value.hostVersionActionState.canRefresh"
+        class="text-muted mt-5"
+      >
+        {{ value.hostVersionActionState.reason }}
+      </p>
     </div>
 
     <h3>Server health</h3>

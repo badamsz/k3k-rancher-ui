@@ -122,8 +122,19 @@ current one, and warn when they differ. To upgrade, edit the cluster and pick a 
 version (one minor version at a time). The form offers **Upgrade to &lt;host version&gt;**
 when that's a single step.
 
-Don't clear `status.hostVersion` to "refresh" it: k3k would re-read the host version and
-upgrade the cluster to it immediately, possibly skipping minor versions.
+Don't clear `status.hostVersion` by hand to "refresh" it: k3k would re-read the host version
+and upgrade the cluster to it immediately, possibly skipping minor versions. Use these
+actions instead (cluster list or detail page, shown only when the versions differ):
+
+- **Refresh Host Version** (Rancher admins): first sets `spec.version` to the version the
+  cluster already runs (if it has none), then updates `status.hostVersion` to the host's
+  current version. The cluster doesn't restart or upgrade. Needs `patch` on
+  `clusters/status` in `k3k.io`; checked before running, falls back to pinning without it.
+- **Pin Current Version** (other roles): only sets `spec.version` to the version the
+  cluster already runs, so it no longer depends on the stale recorded value. No restart.
+
+Both are refused for clusters that aren't Ready, and for clusters managed by Fleet or Helm,
+which would revert the pin; change `spec.version` in their source instead.
 
 ## Keeping HA clusters alive through host maintenance
 

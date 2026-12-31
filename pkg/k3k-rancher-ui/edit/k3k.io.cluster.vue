@@ -164,6 +164,13 @@ export default {
     },
 
     // Offered only for a one-minor-or-less step, and only if Rancher lists that release
+    // Make the version the cluster already runs explicit (no restart)
+    pinRelease() {
+      const recorded = this.hostInfo.recorded;
+
+      return recorded ? toReleaseName(normalizeK3sVersion(recorded)) : '';
+    },
+
     upgradeToHostRelease() {
       const { liveTag, minorsBehind } = this.hostInfo;
 
@@ -439,11 +446,19 @@ export default {
       />
       <button
         v-if="upgradeToHostRelease"
-        class="btn role-secondary"
+        class="btn role-secondary mr-10"
         type="button"
         @click="upgradeToHost"
       >
         Upgrade to {{ upgradeToHostRelease }}
+      </button>
+      <button
+        v-if="pinRelease"
+        class="btn role-secondary"
+        type="button"
+        @click="selectedRelease = pinRelease"
+      >
+        Pin to {{ pinRelease }}
       </button>
     </div>
     <Banner
