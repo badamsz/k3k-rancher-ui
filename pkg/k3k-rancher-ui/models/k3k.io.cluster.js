@@ -154,24 +154,32 @@ export default class K3kCluster extends SteveModel {
     insertAt(out, 9, { divider: true });
 
     // Host version drift (k3k records the host version once, at creation). Rancher admins
-    // get Refresh (pin + update status.hostVersion); other roles get Pin only.
+    // get Refresh (pin + update status.hostVersion); other roles get Pin only. Placed next to
+    // Disable Rancher Version Management, ahead of Rancher's own actions (Edit, Delete...).
     if (this.hostVersionInfo.recorded && this.hostVersionInfo.live && this.hostVersionInfo.recorded !== this.hostVersionInfo.live) {
       const hv = this.hostVersionActionState;
+      let entry = null;
 
       if (this.isRancherAdmin) {
-        out.push({
+        entry = {
           action:  'refreshHostVersion',
           label:   'Refresh Host Version',
           icon:    'icon icon-refresh',
           enabled: hv.canRefresh && !!this.links?.update,
-        });
+        };
       } else if (this.hostVersionInfo.followsHost) {
-        out.push({
+        entry = {
           action:  'pinCurrentVersion',
           label:   'Pin Current Version',
           icon:    'icon icon-pin',
           enabled: hv.canPin && !!this.links?.update,
-        });
+        };
+      }
+
+      if (entry) {
+        const after = out.findIndex((a) => a.action === 'disableRancherVersionManagement');
+
+        insertAt(out, after >= 0 ? after + 1 : 0, entry);
       }
     }
 
