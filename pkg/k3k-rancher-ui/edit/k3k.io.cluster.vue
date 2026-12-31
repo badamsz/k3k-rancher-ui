@@ -9,7 +9,7 @@ import { Banner } from '@components/Banner';
 import { Checkbox } from '@components/Form/Checkbox';
 import { STORAGE_CLASS, MANAGEMENT } from '@shell/config/types';
 import {
-  MODES, PERSISTENCE_TYPES, EXPOSE_TYPES, K3S_IMAGE_TAG, normalizeK3sVersion, toReleaseName
+  MODES, PERSISTENCE_TYPES, EXPOSE_TYPES, K3S_IMAGE_TAG, normalizeK3sVersion, toReleaseName, hostVersionInfo
 } from '../types';
 import { getAllOptionsAfterCurrentVersion, filterOutDeprecatedPatchVersions } from '@shell/utils/cluster';
 import sortBy from 'lodash/sortBy';
@@ -103,19 +103,85 @@ export default {
   },
 
   computed: {
-    // Version the cluster runs today, in Rancher's release-name form
+    // What the host (the cluster this page is on) runs right now, e.g. v1.36.5+rke2r1
+    liveHostVersion() {
+      return this.$store.getters['currentCluster']?.kubernetesVersionRaw || '';
+    },
+
+    // Compared against the saved cluster, not unsaved edits in the form
+    hostInfo() {
+      return hostVersionInfo(this.isCreate ? this.value : (this.initialValue || this.value), this.liveHostVersion);
+    },
+
+    // Version the cluster runs today, in Rancher's release-name form. With no spec.version
+    // that's the host version k3k recorded at creation, not the host's current one.
     currentRelease() {
       if (this.isCreate) {
         return null;
       }
 
-      return toReleaseName(this.initialValue?.spec?.version) || null;
+      const pinned = toReleaseName(this.initialValue?.spec?.version);
+
+      if (pinned) {
+        return pinned;
+      }
+
+      return this.hostInfo.recorded ? toReleaseName(normalizeK3sVersion(this.hostInfo.recorded)) : null;
     },
 
     hostVersionLabel() {
-      const host = this.value.status?.hostVersion;
+      if (this.isCreate) {
+        const live = this.hostInfo.live;
 
-      return host ? `Match host cluster (${ host })` : 'Match host cluster';
+        return live ? `Match host cluster (${ live }, fixed at creation)` : 'Match host cluster (fixed at creation)';
+      }
+
+      const recorded = this.hostInfo.recorded;
+
+      return recorded ? `Host version at creation (${ recorded })` : 'Match host cluster';
+    },
+
+    // Saved cluster follows a host version that the host has since moved past
+    showStaleHostBanner() {
+      return !this.isView && this.hostInfo.stale && !this.value.spec.version;
+    },
+
+    staleHostMessage() {
+      const { recorded, live, minorsBehind } = this.hostInfo;
+      const base = `k3k recorded the host's Kubernetes version (${ recorded }) when this cluster was created and never updates it, so this cluster still runs ${ recorded }. The host now runs ${ live }.`;
+
+      if (minorsBehind > 1) {
+        return `${ base } Kubernetes upgrades one minor version at a time: pick the latest ${ this.nextMinor } release below, save, wait for all servers to be ready, then repeat.`;
+      }
+
+      return `${ base } Choose a K3s version below to upgrade, or keep it as is.`;
+    },
+
+    nextMinor() {
+      const m = /^v(\d+)\.(\d+)\./.exec(this.hostInfo.recorded || '');
+
+      return m ? `v${ m[1] }.${ parseInt(m[2], 10) + 1 }` : '';
+    },
+
+    // Offered only for a one-minor-or-less step, and only if Rancher lists that release
+    // Make the version the cluster already runs explicit (no restart)
+    pinRelease() {
+      const recorded = this.hostInfo.recorded;
+
+      return recorded ? toReleaseName(normalizeK3sVersion(recorded)) : '';
+    },
+
+    upgradeToHostRelease() {
+      const { liveTag, minorsBehind } = this.hostInfo;
+
+      if (!liveTag || minorsBehind > 1) {
+        return '';
+      }
+
+      const release = toReleaseName(liveTag);
+      const listed = !this.hasReleaseList || (this.k3sReleases || []).some((r) => r.id === release);
+
+      return listed ? release : '';
     },
 
     versionOptions() {
@@ -201,6 +267,10 @@ export default {
   },
 
   methods: {
+    upgradeToHost() {
+      this.selectedRelease = this.upgradeToHostRelease;
+    },
+
     // k3k uses spec.version as the image tag; "+" (as in K3s release names) is invalid there
     normalizeVersion() {
       const v = normalizeK3sVersion(this.value.spec.version);
@@ -361,11 +431,41 @@ export default {
           v-else
           v-model:value="value.spec.version"
           label="K3s version"
-          placeholder="Blank = host version. e.g. v1.36.5-k3s1 ('+' is converted to '-')"
+          placeholder="Blank = host version at creation. e.g. v1.36.5-k3s1 ('+' is converted to '-')"
           :mode="mode"
         />
       </div>
     </div>
+    <div
+      v-if="showStaleHostBanner"
+      class="mb-20"
+    >
+      <Banner
+        color="warning"
+        :label="staleHostMessage"
+      />
+      <button
+        v-if="upgradeToHostRelease"
+        class="btn role-secondary mr-10"
+        type="button"
+        @click="upgradeToHost"
+      >
+        Upgrade to {{ upgradeToHostRelease }}
+      </button>
+      <button
+        v-if="pinRelease"
+        class="btn role-secondary"
+        type="button"
+        @click="selectedRelease = pinRelease"
+      >
+        Pin to {{ pinRelease }}
+      </button>
+    </div>
+    <Banner
+      v-else-if="isCreate && !value.spec.version && !isView"
+      color="info"
+      label="Matching the host uses the host's version as it is now. k3k doesn't follow later host upgrades: upgrade this cluster by picking a version here."
+    />
 
     <div
       v-if="value.spec.servers > 1"

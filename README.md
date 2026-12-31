@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/logo.svg" alt="k3k-rancher-ui logo" width="128">
+</p>
+
 # k3k-rancher-ui
 
 A minimal, community Rancher UI extension for creating and managing
@@ -5,6 +9,15 @@ A minimal, community Rancher UI extension for creating and managing
 
 It adds a **Virtual Clusters** product to any Rancher-managed cluster that has the
 k3k CRDs installed (for example a Harvester host running the k3k operator).
+
+## Screenshots
+
+| | |
+| --- | --- |
+| ![Virtual clusters on a Harvester host](docs/screenshots/cluster-list.png) | ![Create form with Rancher's supported K3s versions](docs/screenshots/create-version-picker.png) |
+| Virtual clusters on a Harvester host | Create form: K3s versions from Rancher's release list |
+| ![Cluster detail page with version and server health](docs/screenshots/cluster-detail.png) | ![Cluster actions menu](docs/screenshots/cluster-actions.png) |
+| Detail page: version vs. host, and server health | Actions: kubeconfig, Rancher import and recovery |
 
 ## Features
 
@@ -140,6 +153,33 @@ This extension can't fix the bug. Until upstream does, use one of these:
 
 - Use **Download KubeConfig** on the k3k cluster and run `kubectl` locally, or download the kubeconfig from the imported cluster in Rancher
 - Use **virtual** mode if you need the in-browser shell. The bug report covers shared mode only. See the privileged-pod caveat under [Usage](#usage) first
+
+### The host version doesn't change after a host upgrade
+
+k3k stores the host's Kubernetes version in `status.hostVersion` once, when a cluster is
+created, and never updates it ([k3k source](https://github.com/rancher/k3k/blob/main/pkg/controller/cluster/cluster.go):
+"it will not be updated if already set"). A cluster created with **Match host cluster**
+(no `spec.version`) keeps running that recorded version after the host is upgraded.
+That's deliberate: a host upgrade doesn't silently upgrade every virtual cluster.
+
+The cluster's detail page and edit form show the recorded version next to the host's
+current one, and warn when they differ. To upgrade, edit the cluster and pick a K3s
+version (one minor version at a time). The form offers **Upgrade to &lt;host version&gt;**
+when that's a single step.
+
+Don't clear `status.hostVersion` by hand to "refresh" it: k3k would re-read the host version
+and upgrade the cluster to it immediately, possibly skipping minor versions. Use these
+actions instead (cluster list or detail page, shown only when the versions differ):
+
+- **Refresh Host Version** (Rancher admins): first sets `spec.version` to the version the
+  cluster already runs (if it has none), then updates `status.hostVersion` to the host's
+  current version. The cluster doesn't restart or upgrade. Needs `patch` on
+  `clusters/status` in `k3k.io`; checked before running, falls back to pinning without it.
+- **Pin Current Version** (other roles): only sets `spec.version` to the version the
+  cluster already runs, so it no longer depends on the stale recorded value. No restart.
+
+Both are refused for clusters that aren't Ready, and for clusters managed by Fleet or Helm,
+which would revert the pin; change `spec.version` in their source instead.
 
 ## Keeping HA clusters alive through host maintenance
 

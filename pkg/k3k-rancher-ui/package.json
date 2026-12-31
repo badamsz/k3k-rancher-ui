@@ -28,5 +28,6 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/badamsz/k3k-rancher-ui"
-  }
+  },
+  "icon": "https://raw.githubusercontent.com/badamsz/k3k-rancher-ui/main/docs/assets/logo.svg"
 }

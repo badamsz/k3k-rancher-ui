@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="t">
+  <title id="t">k3k-rancher-ui logo: small clusters nested inside a larger one</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0E7C86"/>
+      <stop offset="1" stop-color="#174A7C"/>
+    </linearGradient>
+  </defs>
+  <!-- host cluster -->
+  <path d="M128 14 L226.7 71 L226.7 185 L128 242 L29.3 185 L29.3 71 Z" fill="url(#bg)" stroke="#0B3556" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M128 40 L204.2 84 L204.2 172 L128 216 L51.8 172 L51.8 84 Z" fill="none" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="4" stroke-linejoin="round" stroke-dasharray="10 8"/>
+  <!-- virtual clusters -->
+  <g stroke="#0B3556" stroke-width="4" stroke-linejoin="round">
+    <path d="M128 70 L158.3 87.5 L158.3 122.5 L128 140 L97.7 122.5 L97.7 87.5 Z" fill="#F6C344"/>
+    <path d="M88 132 L113.1 146.5 L113.1 175.5 L88 190 L62.9 175.5 L62.9 146.5 Z" fill="#7FD8C9"/>
+    <path d="M168 132 L193.1 146.5 L193.1 175.5 L168 190 L142.9 175.5 L142.9 146.5 Z" fill="#FFFFFF"/>
+  </g>
+  <!-- links back to the host -->
+  <g stroke="#FFFFFF" stroke-opacity="0.75" stroke-width="5" stroke-linecap="round">
+    <path d="M113 148 L120 138"/>
+    <path d="M143 148 L136 138"/>
+    <path d="M113 162 L143 162"/>
+  </g>
+</svg>
