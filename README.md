@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/logo.svg" alt="k3k-rancher-ui logo" width="128">
+</p>
+
 # k3k-rancher-ui
 
 A minimal, community Rancher UI extension for creating and managing
@@ -5,6 +9,15 @@ A minimal, community Rancher UI extension for creating and managing
 
 It adds a **Virtual Clusters** product to any Rancher-managed cluster that has the
 k3k CRDs installed (for example a Harvester host running the k3k operator).
+
+## Screenshots
+
+| | |
+| --- | --- |
+| ![Virtual clusters on a Harvester host](docs/screenshots/cluster-list.png) | ![Create form with Rancher's supported K3s versions](docs/screenshots/create-version-picker.png) |
+| Virtual clusters on a Harvester host | Create form: K3s versions from Rancher's release list |
+| ![Cluster detail page with version and server health](docs/screenshots/cluster-detail.png) | ![Cluster actions menu](docs/screenshots/cluster-actions.png) |
+| Detail page: version vs. host, and server health | Actions: kubeconfig, Rancher import and recovery |
 
 ## Features
 
