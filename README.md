@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/logo.svg" alt="k3k-rancher-ui logo" width="128">
+</p>
+
 # k3k-rancher-ui
 
 A minimal, community Rancher UI extension for creating and managing
