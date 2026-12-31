@@ -12,6 +12,27 @@ entries:
       catalog.cattle.io/ui-component: plugins
       catalog.cattle.io/ui-extensions-version: '>= 3.0.0 < 4.0.0'
     apiVersion: v2
+    appVersion: 0.5.0
+    created: "2026-12-31T20:31:30.628500546Z"
+    description: Create and manage k3k virtual clusters from the Rancher UI
+    digest: 7d342975b666b396d8a681793a020230b61fde447793dd7ab145d8abc178df39
+    icon: https://raw.githubusercontent.com/badamsz/k3k-rancher-ui/main/docs/assets/logo.svg
+    name: k3k-rancher-ui
+    type: application
+    urls:
+    - assets/k3k-rancher-ui/k3k-rancher-ui-0.5.0.tgz
+    version: 0.5.0
+  - annotations:
+      catalog.cattle.io/certified: rancher
+      catalog.cattle.io/display-name: k3k Virtual Clusters
+      catalog.cattle.io/namespace: cattle-ui-plugin-system
+      catalog.cattle.io/os: linux
+      catalog.cattle.io/permits-os: linux, windows
+      catalog.cattle.io/rancher-version: '>= 2.10.0'
+      catalog.cattle.io/scope: management
+      catalog.cattle.io/ui-component: plugins
+      catalog.cattle.io/ui-extensions-version: '>= 3.0.0 < 4.0.0'
+    apiVersion: v2
     appVersion: 0.4.1
     created: "2026-12-31T15:12:21.165846639Z"
     description: Create and manage k3k virtual clusters from the Rancher UI
@@ -141,4 +162,4 @@ entries:
     urls:
     - assets/k3k-rancher-ui/k3k-rancher-ui-0.2.0.tgz
     version: 0.2.0
-generated: "2026-12-31T15:12:21.165383993Z"
+generated: "2026-12-31T20:31:30.627938966Z"
