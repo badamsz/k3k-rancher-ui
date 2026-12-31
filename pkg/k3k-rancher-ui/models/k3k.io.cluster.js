@@ -4,6 +4,8 @@ import { base64Decode } from '@shell/utils/crypto';
 import { downloadFile } from '@shell/utils/download';
 import { insertAt } from '@shell/utils/array';
 import { hostVersionInfo } from '../types';
+import { isAdminUser } from '@shell/store/type-map';
+import { canPatchStatus, hostVersionActions, pinCurrentVersion, refreshHostVersion } from '../utils/host-version';
 import {
   ANNOTATIONS, defaultRancherName, disableRancherVersionManagement, findRancherCluster, importSecretName, prepareRancherImport
 } from '../utils/rancher-import';
@@ -129,7 +131,132 @@ export default class K3kCluster extends SteveModel {
 
     insertAt(out, 7, { divider: true });
 
+    // Host version drift (k3k records the host version once, at creation). Rancher admins
+    // get Refresh (pin + update status.hostVersion); other roles get Pin only.
+    if (this.hostVersionInfo.recorded && this.hostVersionInfo.live && this.hostVersionInfo.recorded !== this.hostVersionInfo.live) {
+      const hv = this.hostVersionActionState;
+
+      if (this.isRancherAdmin) {
+        out.push({
+          action:  'refreshHostVersion',
+          label:   'Refresh Host Version',
+          icon:    'icon icon-refresh',
+          enabled: hv.canRefresh && !!this.links?.update,
+        });
+      } else if (this.hostVersionInfo.followsHost) {
+        out.push({
+          action:  'pinCurrentVersion',
+          label:   'Pin Current Version',
+          icon:    'icon icon-pin',
+          enabled: hv.canPin && !!this.links?.update,
+        });
+      }
+    }
+
     return out;
+  }
+
+  get isRancherAdmin() {
+    return isAdminUser(this.$rootGetters);
+  }
+
+  get hostVersionActionState() {
+    return hostVersionActions(this, this.$rootGetters['currentCluster']?.kubernetesVersionRaw);
+  }
+
+  async _reloadSelf() {
+    await this.$dispatch('find', {
+      type: this.type, id: this.id, opt: { force: true }
+    }).catch(() => {});
+  }
+
+  _hostVersionPrompt(title, body, applyAction) {
+    this.$dispatch('promptModal', {
+      component:      'GenericPrompt',
+      componentProps: {
+        title, body, applyMode: 'update', applyAction
+      },
+    });
+  }
+
+  pinCurrentVersion() {
+    const hv = this.hostVersionActionState;
+
+    if (!hv.canPin) {
+      this.$dispatch('growl/warning', { title: 'Cannot pin version', message: hv.reason }, { root: true });
+
+      return;
+    }
+
+    const clusterId = this.$rootGetters['clusterId'];
+    const { recorded, live } = this.hostVersionInfo;
+
+    this._hostVersionPrompt(
+      'Pin current version',
+      `<p><b>${ this.metadata.name }</b> has no K3s version set, so it runs the host version k3k recorded when it was created (<b>${ recorded }</b>). The host now runs ${ live }.</p>` +
+      `<p>This sets the cluster's K3s version to <b>${ hv.pinTag }</b>, the version it already runs. The servers don't restart. To upgrade later, edit the cluster and choose a version.</p>`,
+      async() => {
+        const tag = await pinCurrentVersion(this.rootDispatch, clusterId, this.metadata.namespace, this.metadata.name);
+
+        await this._reloadSelf();
+        this.$dispatch('growl/success', {
+          title:   'Version pinned',
+          message: tag ? `${ this.metadata.name } is pinned to ${ tag }.` : `${ this.metadata.name } already had a version set.`,
+        }, { root: true });
+      }
+    );
+  }
+
+  async refreshHostVersion() {
+    const hv = this.hostVersionActionState;
+
+    if (!hv.canRefresh) {
+      this.$dispatch('growl/warning', { title: 'Cannot refresh host version', message: hv.reason }, { root: true });
+
+      return;
+    }
+
+    const clusterId = this.$rootGetters['clusterId'];
+    const ns = this.metadata.namespace;
+    const name = this.metadata.name;
+    const { recorded, live, followsHost } = this.hostVersionInfo;
+
+    // Being a Rancher admin is the gate for showing the action; the status subresource is
+    // what's actually needed, so check that and fall back to pinning if it's missing.
+    if (!await canPatchStatus(this.rootDispatch, clusterId, ns, name)) {
+      if (followsHost) {
+        this.$dispatch('growl/warning', {
+          title:   'No permission to update status',
+          message: 'You can\'t patch clusters/status on this host. Use Pin Current Version instead.',
+        }, { root: true });
+        this.pinCurrentVersion();
+      } else {
+        this.$dispatch('growl/error', {
+          title:   'No permission to update status',
+          message: 'Refreshing the host version needs patch on k3k.io clusters/status.',
+        }, { root: true });
+      }
+
+      return;
+    }
+
+    const pinStep = followsHost ? `<li>Set the cluster's K3s version to <b>${ hv.pinTag }</b>, the version it already runs (no restart).</li>` : '';
+
+    this._hostVersionPrompt(
+      'Refresh host version',
+      `<p>k3k recorded <b>${ recorded }</b> as the host version when <b>${ name }</b> was created. The host now runs <b>${ live }</b>.</p>` +
+      `<p>This will:</p><ol>${ pinStep }<li>Update the recorded host version to <b>${ live }</b>.</li></ol>` +
+      `<p>The cluster keeps running ${ followsHost ? hv.pinTag : this.spec.version }. It does <b>not</b> upgrade; to upgrade, edit the cluster and choose a version.</p>`,
+      async() => {
+        const res = await refreshHostVersion(this.rootDispatch, clusterId, ns, name, live);
+
+        await this._reloadSelf();
+        this.$dispatch('growl/success', {
+          title:   'Host version refreshed',
+          message: `${ name } now records host ${ live } and runs ${ res.version }.`,
+        }, { root: true });
+      }
+    );
   }
 
   async findServerPods() {
