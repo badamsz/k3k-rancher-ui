@@ -19,6 +19,7 @@ k3k CRDs installed (for example a Harvester host running the k3k operator).
   **Import into Rancher** action; **Open in Rancher** jumps to the imported cluster
 - Delete clusters (also removes the linked Rancher cluster and its import Secret)
 - **Server health** panel on the cluster detail page: stuck etcd finalizers, lost quorum, servers sharing a host node, undersized volumes
+- **Rancher registration check** on the detail page, with **Reconnect to Rancher** and **Finish Rancher Import** actions (see [Staying connected](#staying-connected-to-rancher))
 - **Spread servers across host nodes** option (pod anti-affinity via `spec.serverAffinity`)
 - **Release Stuck Server Pods** and **Expand Server Volumes** recovery actions (see [Keeping HA clusters alive](#keeping-ha-clusters-alive-through-host-maintenance))
 
@@ -90,7 +91,38 @@ Requirements:
 Manual alternative: download the kubeconfig, then Rancher → Cluster Management →
 Import Existing → Generic, and apply the registration command against the virtual cluster.
 
+### Staying connected to Rancher
+
+The import Secret holds a registration token, and K3s re-applies it whenever a server
+restarts (a k3k upgrade, a node drain). Rancher replaces its tokens from time to time. Once
+the saved one is out of date, the next restart puts it back on the agent and the cluster
+drops off Rancher: `Connected` is false and `cattle-cluster-agent` logs `cluster not found`.
+Workloads keep running.
+
+The detail page warns when the cluster is disconnected, and when the saved token is out of
+date but nothing has restarted yet.
+
+- **Reconnect to Rancher** puts the current manifest in the Secret. K3s applies it within a
+  minute or two, and only the Rancher agent restarts. It also tells Rancher to redeploy the
+  agent (`io.cattle.agent.force.deploy`), which restores settings that running the registration
+  command by hand removes. Rancher can take about 5 more minutes to show the cluster as connected.
+- **Finish Rancher Import** removes the Secret from `spec.addons`, so there is nothing left to
+  go out of date. The agent stays, and Rancher keeps it up to date. This restarts the servers
+  one at a time. If Fleet or Helm manages the cluster, remove the addon there instead.
+
+These checks only run while the page is open.
+
 ## Known issues
+
+### Clusters that share a host namespace reach each other's Services
+
+Upstream: [rancher/k3k#1302](https://github.com/rancher/k3k/issues/1302).
+
+In shared mode, k3k copies a Service's selector to the host unchanged. If two virtual clusters
+in one host namespace have Services with the same labels, each Service also sends traffic to
+the other cluster's pods. Every imported cluster has a `rancher-webhook`, so its webhook calls
+fail at random with `x509: certificate signed by unknown authority`. The detail page warns
+about this. Give each cluster its own namespace.
 
 ### Rancher's Kubectl Shell doesn't start on shared-mode clusters
 

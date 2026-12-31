@@ -4,7 +4,8 @@ import { base64Decode } from '@shell/utils/crypto';
 import { downloadFile } from '@shell/utils/download';
 import { insertAt } from '@shell/utils/array';
 import {
-  ANNOTATIONS, defaultRancherName, disableRancherVersionManagement, findRancherCluster, importSecretName, prepareRancherImport
+  ANNOTATIONS, defaultRancherName, describeError, disableRancherVersionManagement, findRancherCluster, hasImportAddon, importSecretName,
+  isManagedByHelm, loadRegistration, prepareRancherImport, refreshRegistration
 } from '../utils/rancher-import';
 import {
   DEFAULT_STORAGE_SIZE, isStuckTerminating, serverPods, serverPvcs, validateExpansion, withoutEtcdFinalizer
@@ -58,6 +59,13 @@ export default class K3kCluster extends SteveModel {
     return this.isReady && !this.isImported && this.spec?.persistence?.type !== 'ephemeral' && !!this.links?.update;
   }
 
+  // Removing the addon restarts the servers, which an ephemeral cluster doesn't survive.
+  // On a Fleet- or Helm-managed cluster the addon has to be removed at the source.
+  get canFinishImport() {
+    return this.isReady && this.isImported && hasImportAddon(this) && !isManagedByHelm(this) &&
+      this.spec?.persistence?.type !== 'ephemeral' && !!this.links?.update;
+  }
+
   get rootDispatch() {
     return (action, payload) => this.$dispatch(action, payload, { root: true });
   }
@@ -93,24 +101,38 @@ export default class K3kCluster extends SteveModel {
       enabled: this.isImported,
     });
 
-    insertAt(out, 4, { divider: true });
+    insertAt(out, 4, {
+      action:  'reconnectToRancher',
+      label:   'Reconnect to Rancher',
+      icon:    'icon icon-refresh',
+      enabled: this.isImported && hasImportAddon(this),
+    });
+
+    insertAt(out, 5, {
+      action:  'finishRancherImport',
+      label:   'Finish Rancher Import',
+      icon:    'icon icon-checkmark',
+      enabled: this.canFinishImport,
+    });
+
+    insertAt(out, 6, { divider: true });
 
     // Recovery actions. Not gated on Ready: they're needed exactly when the cluster isn't.
-    insertAt(out, 5, {
+    insertAt(out, 7, {
       action:  'releaseStuckServers',
       label:   'Release Stuck Server Pods',
       icon:    'icon icon-unlock',
       enabled: !!this.links?.update,
     });
 
-    insertAt(out, 6, {
+    insertAt(out, 8, {
       action:  'expandServerVolumes',
       label:   'Expand Server Volumes',
       icon:    'icon icon-storage',
       enabled: !!this.links?.update && this.spec?.persistence?.type !== 'ephemeral',
     });
 
-    insertAt(out, 7, { divider: true });
+    insertAt(out, 9, { divider: true });
 
     return out;
   }
@@ -255,6 +277,53 @@ export default class K3kCluster extends SteveModel {
       this.$dispatch('growl/error', {
         title:   'Could not disable Rancher version management',
         message: err?.message || String(err),
+      }, { root: true });
+    }
+  }
+
+  async reconnectToRancher() {
+    try {
+      await refreshRegistration(this.rootDispatch, this, (resource, data) => this.mergePatch(resource, data));
+
+      this.$dispatch('growl/success', {
+        title:   'Reconnecting to Rancher',
+        message: `${ this.metadata.name } will pick up the current registration in a minute or two. Rancher can take about 5 more to show it as connected.`,
+      }, { root: true });
+    } catch (err) {
+      this.$dispatch('growl/error', {
+        title:   'Could not reconnect to Rancher',
+        message: describeError(err),
+      }, { root: true });
+    }
+  }
+
+  // Stop k3s from re-applying the registration manifest. k3s doesn't delete an addon's
+  // resources when its file goes away, so the agent stays and Rancher keeps it up to date.
+  async finishRancherImport() {
+    try {
+      const reg = await loadRegistration(this.rootDispatch, this);
+
+      if (!reg?.connected) {
+        throw new Error('Rancher is not connected to this cluster. Reconnect it first.');
+      }
+
+      // eslint-disable-next-line no-alert
+      if (!window.confirm(`Remove the saved registration manifest from ${ this.metadata.name }?\n\nThis restarts its servers one at a time. Only do this while all of them are ready.`)) {
+        return;
+      }
+
+      const secretName = importSecretName(this.metadata.name);
+
+      await this.mergePatch(this, { spec: { addons: this.spec.addons.filter((a) => a.secretRef !== secretName) } });
+
+      this.$dispatch('growl/success', {
+        title:   'Rancher import finished',
+        message: `The servers of ${ this.metadata.name } are restarting one at a time.`,
+      }, { root: true });
+    } catch (err) {
+      this.$dispatch('growl/error', {
+        title:   'Could not finish the Rancher import',
+        message: describeError(err),
       }, { root: true });
     }
   }
