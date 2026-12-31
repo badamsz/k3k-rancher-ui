@@ -90,6 +90,32 @@ export default {
 <template>
   <Loading v-if="$fetchState.pending" />
   <div v-else>
+    <h3>Version</h3>
+    <p class="mb-10">
+      Kubernetes: <b>{{ value.k3sVersionDisplay }}</b>
+      <span
+        v-if="value.hostVersionInfo.live"
+        class="text-muted"
+      >&nbsp;· host now runs {{ value.hostVersionInfo.live }}</span>
+    </p>
+    <div
+      v-if="value.hostVersionInfo.stale"
+      class="mb-20"
+    >
+      <Banner
+        color="warning"
+        :label="`k3k recorded the host version (${ value.hostVersionInfo.recorded }) when this cluster was created and doesn't update it after host upgrades. Edit the cluster and choose a K3s version to upgrade it.`"
+      />
+      <button
+        v-if="value.canUpdate"
+        class="btn role-secondary"
+        type="button"
+        @click="value.goToEdit()"
+      >
+        Edit version
+      </button>
+    </div>
+
     <h3>Server health</h3>
     <p class="mb-10 text-muted">
       {{ health.ready }}/{{ health.desired }} servers ready.
