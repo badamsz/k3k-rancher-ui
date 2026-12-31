@@ -253,3 +253,25 @@ export function validateExpansion(size, pvcs) {
 
   return null;
 }
+
+/**
+ * Shared-mode clusters in one host namespace: k3k copies a virtual Service's selector to the
+ * host unchanged, so Services with the same labels (rancher-webhook, cattle-cluster-agent)
+ * also send traffic to the other cluster's pods. https://github.com/rancher/k3k/issues/1302
+ */
+export function sharedNamespaceWarning(cluster, clusters) {
+  const isShared = (c) => (c.spec?.mode || 'shared') === 'shared';
+  const others = (clusters || []).filter((c) => isShared(c) &&
+    c.metadata.namespace === cluster.metadata.namespace && c.metadata.name !== cluster.metadata.name)
+    .map((c) => c.metadata.name);
+
+  if (!isShared(cluster) || !others.length) {
+    return null;
+  }
+
+  return {
+    id:      'shared-namespace',
+    level:   'warning',
+    message: `This cluster shares the host namespace ${ cluster.metadata.namespace } with ${ others.join(', ') }. Services with the same labels in both can reach the wrong cluster's pods (k3k#1302), which makes webhook calls fail at random. Give each cluster its own namespace.`,
+  };
+}

@@ -2,7 +2,8 @@
 import { Banner } from '@components/Banner';
 import Loading from '@shell/components/Loading';
 import { POD, PVC } from '@shell/config/types';
-import { serverHealth } from '../utils/server-health';
+import { serverHealth, sharedNamespaceWarning } from '../utils/server-health';
+import { loadRegistration, registrationWarnings } from '../utils/rancher-import';
 
 const BANNER_COLOR = {
   error: 'error', warning: 'warning', info: 'info'
@@ -35,11 +36,15 @@ export default {
 
     this.pods = pods;
     this.pvcs = pvcs;
+
+    // Neither of these should keep the rest of the page from showing
+    this.clusters = await this.$store.dispatch('cluster/findAll', { type: this.value.type }).catch(() => []);
+    await this.checkRegistration();
   },
 
   data() {
     return {
-      pods: [], pvcs: [], now: Date.now(), timer: null
+      pods: [], pvcs: [], clusters: [], registration: null, now: Date.now(), timer: null
     };
   },
 
@@ -47,6 +52,7 @@ export default {
     // "stuck" depends on how long a pod has been terminating
     this.timer = setInterval(() => {
       this.now = Date.now();
+      this.checkRegistration();
     }, 30000);
   },
 
@@ -59,6 +65,19 @@ export default {
       return serverHealth(this.value, this.pods, this.pvcs, this.now);
     },
 
+    warnings() {
+      return [
+        ...(this.registration ? registrationWarnings(this.registration) : []),
+        ...this.health.warnings,
+        sharedNamespaceWarning(this.value, this.clusters),
+      ].filter(Boolean);
+    },
+
+    canReconnect() {
+      return !!this.registration?.hasAddon &&
+        this.warnings.some((w) => ['rancher-disconnected', 'registration-stale'].includes(w.id));
+    },
+
     hasStuck() {
       return this.health.warnings.some((w) => w.id === 'stuck');
     },
@@ -69,6 +88,15 @@ export default {
   },
 
   methods: {
+    async checkRegistration() {
+      try {
+        this.registration = await loadRegistration((action, payload) => this.$store.dispatch(action, payload), this.value);
+      } catch (e) {
+        // e.g. a user who can't read registration tokens
+        this.registration = null;
+      }
+    },
+
     bannerColor(level) {
       return BANNER_COLOR[level] || 'info';
     },
@@ -146,16 +174,24 @@ export default {
     </p>
 
     <Banner
-      v-for="w in health.warnings"
+      v-for="w in warnings"
       :key="w.id"
       :color="bannerColor(w.level)"
       :label="w.message"
     />
 
     <div
-      v-if="hasStuck || hasSmallVolumes"
+      v-if="canReconnect || hasStuck || hasSmallVolumes"
       class="mb-20"
     >
+      <button
+        v-if="canReconnect"
+        class="btn role-primary mr-10"
+        type="button"
+        @click="value.reconnectToRancher()"
+      >
+        Reconnect to Rancher
+      </button>
       <button
         v-if="hasStuck"
         class="btn role-primary mr-10"

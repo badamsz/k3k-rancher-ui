@@ -1,6 +1,6 @@
 import {
   ETCD_FINALIZER, STUCK_AFTER_MS, isStuckTerminating, parseQuantity, serverHealth, serverPods, serverPvcName,
-  validateExpansion, withoutEtcdFinalizer, hasServerSpread, setServerSpread
+  validateExpansion, withoutEtcdFinalizer, hasServerSpread, setServerSpread, sharedNamespaceWarning
 } from '../utils/server-health';
 
 const NOW = Date.parse('2026-11-21T12:00:00Z');
@@ -136,5 +136,17 @@ describe('server spread', () => {
       .toStrictEqual({ cluster: 'arc', role: 'server' });
     setServerSpread(spec, 'arc', false);
     expect(spec).toStrictEqual({});
+  });
+});
+
+describe('sharedNamespaceWarning', () => {
+  const vc = (name: string, namespace: string, mode?: string) => ({ metadata: { name, namespace }, spec: { mode } });
+
+  it('names the other shared-mode clusters in the namespace', () => {
+    const all = [vc('arc', 'k3k'), vc('authentik', 'k3k', 'shared'), vc('other', 'k3k-other'), vc('virt', 'k3k', 'virtual')];
+
+    expect(sharedNamespaceWarning(all[0], all)?.message).toContain('with authentik.');
+    expect(sharedNamespaceWarning(all[2], all)).toBeNull();
+    expect(sharedNamespaceWarning(all[3], all)).toBeNull();
   });
 });

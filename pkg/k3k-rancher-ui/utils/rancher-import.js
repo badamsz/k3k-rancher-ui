@@ -1,5 +1,5 @@
 import { CAPI, MANAGEMENT, NORMAN, SECRET } from '@shell/config/types';
-import { base64Encode } from '@shell/utils/crypto';
+import { base64Decode, base64Encode } from '@shell/utils/crypto';
 
 export const FLEET_WORKSPACE = 'fleet-default';
 
@@ -15,6 +15,9 @@ const MANIFEST_KEY = 'rancher-import.yaml';
 // Rancher's per-cluster switch for managing an imported K3s/RKE2 cluster's version
 // (values: true | false | system-default). Validated on the management cluster.
 export const VERSION_MANAGEMENT_ANNOTATION = 'rancher.io/imported-cluster-version-management';
+
+// Tells Rancher to redeploy a cluster's agent; Rancher sets it back to false when done
+export const FORCE_DEPLOY_ANNOTATION = 'io.cattle.agent.force.deploy';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -119,6 +122,27 @@ export async function waitForRegistrationToken(dispatch, provCluster, timeoutMs 
   throw new Error(mgmtId ? `Rancher cluster ${ mgmtId } has no registration token after ${ timeoutMs / 1000 }s` : `Rancher did not assign a management cluster ID to ${ id } within ${ timeoutMs / 1000 }s`);
 }
 
+// The manifestUrl uses Rancher's server-url setting, which may not be the
+// origin we're browsing on. The import endpoint is the same path on any origin.
+export async function fetchManifest(token) {
+  const path = new URL(token.manifestUrl, window.location.origin).pathname;
+  const res = await fetch(path, { credentials: 'same-origin' });
+
+  if (!res.ok) {
+    // Not the path: it contains the registration token
+    throw new Error(`the registration manifest request returned HTTP ${ res.status }`);
+  }
+
+  const manifest = await res.text();
+
+  // Never overwrite a working manifest with an error page or an empty reply
+  if (!manifestToken(manifest)) {
+    throw new Error('Rancher returned a registration manifest without a token');
+  }
+
+  return manifest;
+}
+
 /**
  * Turn off Rancher's version management for the imported cluster. Rancher upgrades
  * imported K3s clusters with system-upgrade-controller, which replaces the k3s binary
@@ -207,16 +231,7 @@ export async function createRancherClusterAndManifest(dispatch, {
         }).catch(() => {});
       }
 
-      // The manifestUrl uses Rancher's server-url setting, which may not be the
-      // origin we're browsing on. The import endpoint is the same path on any origin.
-      const path = new URL(token.manifestUrl, window.location.origin).pathname;
-      const res = await fetch(path, { credentials: 'same-origin' });
-
-      if (!res.ok) {
-        throw new Error(`GET ${ path } returned HTTP ${ res.status }`);
-      }
-
-      return res.text();
+      return fetchManifest(token);
     });
 
     return { provCluster: saved, manifest };
@@ -304,5 +319,169 @@ export async function findRancherCluster(dispatch, ref) {
     });
   } catch (e) {
     return null;
+  }
+}
+
+// The registration token inside a cattle-cluster-agent manifest, or null
+export function manifestToken(manifest) {
+  const secret = (manifest || '').split(/^---\s*$/m)
+    .find((doc) => /^kind:\s*"?Secret"?\s*$/m.test(doc) && /name:\s*"?cattle-credentials-/.test(doc));
+  const encoded = secret?.match(/^\s+token:\s*"?([A-Za-z0-9+/=]+)"?\s*$/m)?.[1];
+
+  try {
+    return encoded ? base64Decode(encoded) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+export function hasImportAddon(k3kCluster) {
+  const name = importSecretName(k3kCluster.metadata.name);
+
+  return (k3kCluster.spec?.addons || []).some((a) => a.secretRef === name);
+}
+
+// Fleet and Helm put back whatever is changed on a cluster they manage
+export function isManagedByHelm(k3kCluster) {
+  return !!k3kCluster.metadata?.annotations?.['meta.helm.sh/release-name'];
+}
+
+/**
+ * Compare a cluster's saved registration manifest with Rancher. K3s re-applies the manifest
+ * whenever a server restarts, so an old token in it cuts the cluster off from Rancher then,
+ * even if the agent is connected now.
+ *
+ * @param {object} opts { connected: bool|undefined, hasAddon, managed, savedToken, validTokens }
+ * @returns {{ id, level, message }[]}
+ */
+export function registrationWarnings({
+  connected, hasAddon, managed, savedToken, validTokens
+}) {
+  const out = [];
+  const stale = hasAddon && validTokens.length > 0 && !validTokens.includes(savedToken);
+
+  if (connected === false) {
+    out.push({
+      id:      'rancher-disconnected',
+      level:   'error',
+      message: `Rancher has lost its connection to this cluster. Its workloads keep running. ${ stale ? 'The saved registration token is out of date, which is the likely cause: use "Reconnect to Rancher".' : 'The saved registration token is current, so check the cattle-cluster-agent logs in the virtual cluster.' }`,
+    });
+  } else if (stale) {
+    out.push({
+      id:      'registration-stale',
+      level:   'warning',
+      message: 'The saved Rancher registration token is out of date. The cluster will drop off Rancher the next time a server restarts. Use "Reconnect to Rancher" to update it.',
+    });
+  }
+
+  if (connected && hasAddon && !stale) {
+    out.push({
+      id:      'registration-addon',
+      level:   'info',
+      message: `This cluster is registered, but k3s still re-applies the saved registration manifest whenever a server restarts, and Rancher replaces the token in it from time to time. ${
+        managed ? 'To stop that, remove it from spec.addons in the Fleet or Helm source of this cluster.' : 'To stop that, use "Finish Rancher Import".'
+      } The servers then restart one at a time.`,
+    });
+  }
+
+  return out;
+}
+
+async function readImportSecret(dispatch, k3kCluster) {
+  const id = `${ k3kCluster.metadata.namespace }/${ importSecretName(k3kCluster.metadata.name) }`;
+
+  try {
+    return await dispatch('cluster/find', {
+      type: SECRET, id, opt: { force: true }
+    });
+  } catch (err) {
+    if ((err?._status || err?.status) === 404) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+// Gather what registrationWarnings() needs. Returns null for a cluster this extension didn't import.
+export async function loadRegistration(dispatch, k3kCluster) {
+  const prov = await findRancherCluster(dispatch, k3kCluster.metadata?.annotations?.[ANNOTATIONS.RANCHER_CLUSTER]);
+  const mgmtId = prov?.status?.clusterName;
+
+  if (!mgmtId) {
+    return null;
+  }
+
+  const [mgmt, tokens, secret] = await Promise.all([
+    dispatch('management/find', {
+      type: MANAGEMENT.CLUSTER, id: mgmtId, opt: { force: true }
+    }),
+    dispatch('rancher/findAll', { type: NORMAN.CLUSTER_TOKEN, opt: { force: true } }),
+    readImportSecret(dispatch, k3kCluster),
+  ]);
+  const status = (mgmt?.status?.conditions || []).find((c) => c.type === 'Connected')?.status;
+  const saved = secret?.data?.[MANIFEST_KEY];
+
+  return {
+    connected:   status ? status === 'True' : undefined,
+    hasAddon:    hasImportAddon(k3kCluster),
+    managed:     isManagedByHelm(k3kCluster),
+    savedToken:  saved ? manifestToken(base64Decode(saved)) : null,
+    validTokens: (tokens || []).filter((t) => t.clusterId === mgmtId && t.token).map((t) => t.token),
+  };
+}
+
+/**
+ * Put Rancher's current registration manifest in the import Secret. k3k mounts that Secret in
+ * the servers, so k3s applies it within a minute or two and only the Rancher agent restarts.
+ *
+ * Rancher is also told to redeploy the agent. The manifest lacks CATTLE_FEATURES, which Rancher
+ * adds when it deploys the agent itself. k3s keeps the value that is there, but if someone ran
+ * the registration command by hand it is gone, the cluster never becomes Connected, and Rancher
+ * doesn't notice by itself.
+ *
+ * @param {Function} mergePatch (resource, data) => Promise, on the host cluster
+ */
+export async function refreshRegistration(dispatch, k3kCluster, mergePatch) {
+  if (!hasImportAddon(k3kCluster)) {
+    throw new Error('This cluster no longer mounts its registration manifest. Apply the registration command from Cluster Management to it instead.');
+  }
+
+  const prov = await findRancherCluster(dispatch, k3kCluster.metadata.annotations?.[ANNOTATIONS.RANCHER_CLUSTER]);
+
+  if (!prov?.status?.clusterName) {
+    throw new Error('The linked Rancher cluster was not found');
+  }
+
+  const manifest = await fetchManifest(await waitForRegistrationToken(dispatch, prov, 30000));
+  const secret = await readImportSecret(dispatch, k3kCluster);
+
+  if (!secret) {
+    throw new Error(`Secret ${ importSecretName(k3kCluster.metadata.name) } is missing`);
+  }
+
+  // Patched in place: deleting it, even briefly, would stop a restarting server from mounting it
+  await mergePatch(secret, { data: { [MANIFEST_KEY]: base64Encode(manifest) } });
+  await forceAgentDeploy(dispatch, prov.status.clusterName);
+}
+
+// Rancher acts on this once it can reach the cluster, so it's safe to set while disconnected
+export async function forceAgentDeploy(dispatch, mgmtId) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const norman = await dispatch('rancher/find', {
+        type: NORMAN.CLUSTER, id: mgmtId, opt: { force: true }
+      });
+
+      norman.annotations = { ...norman.annotations, [FORCE_DEPLOY_ANNOTATION]: 'true' };
+      await norman.save();
+
+      return;
+    } catch (err) {
+      if ((err?._status || err?.status) !== 409 || attempt >= 4) {
+        throw err;
+      }
+    }
+
+    await sleep(1000);
   }
 }
