@@ -109,6 +109,22 @@ This extension can't fix the bug. Until upstream does, use one of these:
 - Use **Download KubeConfig** on the k3k cluster and run `kubectl` locally, or download the kubeconfig from the imported cluster in Rancher
 - Use **virtual** mode if you need the in-browser shell. The bug report covers shared mode only. See the privileged-pod caveat under [Usage](#usage) first
 
+### The host version doesn't change after a host upgrade
+
+k3k stores the host's Kubernetes version in `status.hostVersion` once, when a cluster is
+created, and never updates it ([k3k source](https://github.com/rancher/k3k/blob/main/pkg/controller/cluster/cluster.go):
+"it will not be updated if already set"). A cluster created with **Match host cluster**
+(no `spec.version`) keeps running that recorded version after the host is upgraded.
+That's deliberate: a host upgrade doesn't silently upgrade every virtual cluster.
+
+The cluster's detail page and edit form show the recorded version next to the host's
+current one, and warn when they differ. To upgrade, edit the cluster and pick a K3s
+version (one minor version at a time). The form offers **Upgrade to &lt;host version&gt;**
+when that's a single step.
+
+Don't clear `status.hostVersion` to "refresh" it: k3k would re-read the host version and
+upgrade the cluster to it immediately, possibly skipping minor versions.
+
 ## Keeping HA clusters alive through host maintenance
 
 k3k HA clusters (3+ servers) run embedded etcd in the server pods, and have a few sharp

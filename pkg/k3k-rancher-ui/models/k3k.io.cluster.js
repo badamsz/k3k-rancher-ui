@@ -3,6 +3,7 @@ import { SECRET, POD, PVC } from '@shell/config/types';
 import { base64Decode } from '@shell/utils/crypto';
 import { downloadFile } from '@shell/utils/download';
 import { insertAt } from '@shell/utils/array';
+import { hostVersionInfo } from '../types';
 import {
   ANNOTATIONS, defaultRancherName, disableRancherVersionManagement, findRancherCluster, importSecretName, prepareRancherImport
 } from '../utils/rancher-import';
@@ -33,6 +34,22 @@ export default class K3kCluster extends SteveModel {
       error:         phase === 'Failed',
       transitioning: ['Pending', 'Provisioning', 'Terminating'].includes(phase),
     };
+  }
+
+  // Compares the host version k3k recorded at creation with what the host runs now
+  get hostVersionInfo() {
+    return hostVersionInfo(this, this.$rootGetters['currentCluster']?.kubernetesVersionRaw);
+  }
+
+  // What the virtual cluster runs: spec.version, else the host version recorded at creation
+  get k3sVersionDisplay() {
+    if (this.spec?.version) {
+      return this.spec.version;
+    }
+
+    const recorded = this.hostVersionInfo.recorded;
+
+    return recorded ? `${ recorded } (host version at creation)` : 'Host version';
   }
 
   get mode() {
